@@ -1,0 +1,12 @@
+AtliQ needs the speed lane (real-time streaming) when business decisions depend on receiving information immediately. For example, when a customer makes a payment, AtliQ should know about it quickly so that the latest revenue and payment status can be monitored. Kafka and Spark Structured Streaming help process these events continuously. However, the nightly batch is sufficient for tasks that do not require immediate updates, such as generating daily sales reports, calculating total revenue for the day, and preparing management dashboards.
+
+In my implementation, Gold revenue windows appeared with a delay because I used a 10-minute watermark with 5-minute tumbling windows. Spark waits for the watermark to pass the end of a window before writing its aggregated results in append mode. This gives late-arriving events some time to reach the system and prevents incomplete aggregations. Therefore, the results appeared approximately 10–15 minutes behind real time. On Databricks Free Edition, the latest windows could also appear in a subsequent notebook run because I used the availableNow trigger.
+
+Example of data from gold_revenue_5min - 
+2026-12-04T12:15:00.000+00:00	2026-12-04T12:20:00.000+00:00	1	4797
+2026-12-04T12:10:00.000+00:00	2026-12-04T12:15:00.000+00:00	2	6744
+2026-12-04T11:45:00.000+00:00	2026-12-04T11:50:00.000+00:00	137	465232
+
+I used order_id as the Kafka message key because all events belonging to the same order should be processed in sequence. Kafka sends messages with the same key to the same partition, maintaining their ordering within that partition. For example, an order's placement, payment, and cancellation events should remain associated with that order. If random keys were used, events belonging to the same order could go to different partitions, potentially causing ordering issues and incorrect processing of an order's lifecycle.
+
+In the Silver layer, I handled three types of unwanted records: duplicate events (replays), malformed records, and very late events. I used dropDuplicates() on event_id and event_ts with a 10-minute watermark to eliminate duplicate events. Records with missing or invalid fields such as event_id, event_ts, or order_amount were filtered out after JSON parsing. Events arriving beyond the watermark could also be dropped by Spark's stateful operations. I verified the processed data by querying event counts grouped by event_type in the Silver table and checking the resulting records.
